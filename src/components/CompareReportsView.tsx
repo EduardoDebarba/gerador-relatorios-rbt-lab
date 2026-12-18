@@ -27,6 +27,7 @@ import {
   Minimize2,
   Trash2,
   Wrench,
+  FileSpreadsheet,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -40,6 +41,7 @@ import {
 } from 'recharts';
 import { GeneratedReport } from '../types';
 import PDFReportView from './PDFReportView';
+import { exportComparisonToExcel } from '../lib/excelExport.js';
 
 interface CompareReportsViewProps {
   reports: GeneratedReport[];
@@ -48,6 +50,7 @@ interface CompareReportsViewProps {
   initialReportBId?: string;
   onClose: () => void;
   onSelectSingleReport?: (report: GeneratedReport) => void;
+  onNotify?: (type: 'success' | 'error', message: string) => void;
 }
 
 const MONTH_NAMES_PT = [
@@ -159,6 +162,7 @@ export default function CompareReportsView({
   initialReportBId,
   onClose,
   onSelectSingleReport,
+  onNotify,
 }: CompareReportsViewProps) {
   // Sort reports by date descending
   const sortedReports = useMemo(() => {
@@ -666,6 +670,26 @@ export default function CompareReportsView({
                 </button>
               </div>
 
+              {/* Export Comparison Excel Button */}
+              {reportA && reportB && (
+                <button
+                  onClick={() => {
+                    try {
+                      const fileName = exportComparisonToExcel(reportA, reportB);
+                      onNotify?.('success', `Planilha comparativa baixada: ${fileName}`);
+                    } catch (err) {
+                      console.error('Erro ao exportar comparação:', err);
+                      onNotify?.('error', 'Falha ao gerar a planilha comparativa.');
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  title="Baixar planilha Excel (.xlsx) com o comparativo completo A vs B"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Planilha (.xlsx)</span>
+                </button>
+              )}
+
               {/* Close Button */}
               <button
                 onClick={onClose}
@@ -801,6 +825,24 @@ export default function CompareReportsView({
             </span>
           </div>
           <div className="flex items-center gap-2">
+            {reportA && reportB && (
+              <button
+                onClick={() => {
+                  try {
+                    const fileName = exportComparisonToExcel(reportA, reportB);
+                    onNotify?.('success', `Planilha comparativa baixada: ${fileName}`);
+                  } catch (err) {
+                    console.error('Erro ao exportar comparação:', err);
+                    onNotify?.('error', 'Falha ao gerar a planilha comparativa.');
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
+                title="Baixar planilha Excel (.xlsx) com o comparativo completo A vs B"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>Planilha (.xlsx)</span>
+              </button>
+            )}
             <button
               onClick={() => setViewMode('dualA4')}
               className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${

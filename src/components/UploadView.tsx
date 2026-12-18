@@ -1,14 +1,17 @@
 import React, { useState, useRef } from 'react';
 import { Upload, FileSpreadsheet, CheckCircle, XCircle, AlertCircle, Play, Download, ArrowRight, Loader2 } from 'lucide-react';
 import { CSVPreview, ImportError } from '../types';
+import { parseAndValidateCSV } from '../lib/csv_reader.js';
+import { getAvailableMonthsFromRecords } from '../lib/excelExport.js';
 
 interface UploadViewProps {
   onValidate: (csvText: string) => Promise<{ errors: ImportError[]; preview?: CSVPreview }>;
   onGenerate: (csvText: string, title: string, description: string) => Promise<void>;
+  onExportExcel?: (csvText: string, title: string, description: string, monthKey?: string) => void;
   darkMode: boolean;
 }
 
-export default function UploadView({ onValidate, onGenerate, darkMode }: UploadViewProps) {
+export default function UploadView({ onValidate, onGenerate, onExportExcel, darkMode }: UploadViewProps) {
   const [csvText, setCsvText] = useState<string>('');
   const [dragActive, setDragActive] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
@@ -19,6 +22,8 @@ export default function UploadView({ onValidate, onGenerate, darkMode }: UploadV
   // Editable report details
   const [reportTitle, setReportTitle] = useState<string>('');
   const [reportDesc, setReportDesc] = useState<string>('');
+  const [availableMonths, setAvailableMonths] = useState<{ key: string; label: string }[]>([]);
+  const [selectedExportMonth, setSelectedExportMonth] = useState<string>('__all__');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -60,6 +65,10 @@ export default function UploadView({ onValidate, onGenerate, darkMode }: UploadV
         const today = new Date().toLocaleDateString('pt-BR');
         setReportTitle('Relatório do Laboratório');
         setReportDesc('');
+        const parsed = parseAndValidateCSV(text);
+        const months = parsed.records ? getAvailableMonthsFromRecords(parsed.records) : [];
+        setAvailableMonths(months);
+        setSelectedExportMonth(months.length === 1 ? months[0].key : '__all__');
       }
     } catch (err) {
       setErrors([{ row: 0, column: 'Geral', message: 'Erro ao processar o arquivo CSV.' }]);
@@ -307,11 +316,50 @@ export default function UploadView({ onValidate, onGenerate, darkMode }: UploadV
             </div>
 
             {/* Launch Action */}
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {onExportExcel && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {availableMonths.length > 1 && (
+                    <select
+                      value={selectedExportMonth}
+                      onChange={(e) => setSelectedExportMonth(e.target.value)}
+                      aria-label="Selecionar mês para exportar"
+                      className={`py-3.5 px-3 rounded-xl border text-xs font-bold outline-none cursor-pointer ${
+                        darkMode ? 'bg-[#0F172A] border-slate-700 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-800'
+                      }`}
+                    >
+                      <option value="__all__">Todos os meses ({availableMonths.length})</option>
+                      {availableMonths.map((m) => (
+                        <option key={m.key} value={m.key}>
+                          Somente {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    id="export-excel-preview-button"
+                    onClick={() =>
+                      onExportExcel(
+                        csvText,
+                        reportTitle,
+                        reportDesc,
+                        selectedExportMonth !== '__all__' ? selectedExportMonth : undefined
+                      )
+                    }
+                    className="flex items-center gap-2 py-3.5 px-6 rounded-xl font-bold text-sm transition-all bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg hover:shadow-emerald-500/20 cursor-pointer"
+                    title="Baixar planilha Excel (.xlsx) estruturada com todos os indicadores e registros"
+                  >
+                    <FileSpreadsheet className="h-4 w-4" />
+                    {selectedExportMonth !== '__all__' && availableMonths.length > 1
+                      ? 'Exportar Mês (.xlsx)'
+                      : 'Baixar Planilha (.xlsx)'}
+                  </button>
+                </div>
+              )}
               <button
                 id="generate-report-button"
                 onClick={triggerGenerate}
-                className="flex items-center gap-2 py-3.5 px-8 rounded-xl font-bold text-sm transition-all bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-lg hover:shadow-orange-500/10 hover:from-orange-600 hover:to-amber-600"
+                className="flex items-center gap-2 py-3.5 px-8 rounded-xl font-bold text-sm transition-all bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-lg hover:shadow-orange-500/10 hover:from-orange-600 hover:to-amber-600 cursor-pointer"
               >
                 <Play className="h-4 w-4" />
                 Gerar Relatório Completo

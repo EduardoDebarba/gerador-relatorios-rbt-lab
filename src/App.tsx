@@ -9,6 +9,7 @@ import { saveReportFirestore, getReportsFirestore, deleteReportFirestore } from 
 import { parseAndValidateCSV } from './lib/csv_reader.js';
 import { performCalculations } from './lib/calculations.js';
 import { generateInsights } from './lib/insights.js';
+import { exportReportToExcel, buildSingleMonthReport } from './lib/excelExport.js';
 
 export default function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -175,6 +176,45 @@ export default function App() {
     }
   };
 
+  // 4. Client-Side: Export Excel directly from validated CSV preview (optionally filtered to a single month)
+  const handleExportExcelFromCSV = (csvText: string, title: string, description: string, monthKey?: string) => {
+    try {
+      const { errors, records, preview } = parseAndValidateCSV(csvText);
+      if (errors && errors.length > 0) {
+        showToast('error', 'Corrija os erros de validação antes de exportar a planilha.');
+        return;
+      }
+      if (!records || !preview) {
+        showToast('error', 'Não foi possível extrair os registros do arquivo.');
+        return;
+      }
+      const { metrics, charts } = performCalculations(records);
+      const insights = generateInsights(metrics);
+      const baseReport: GeneratedReport = {
+        id: 'preview_' + Date.now(),
+        name: title || `Relatório Operacional - ${new Date().toLocaleDateString('pt-BR')}`,
+        description: description || 'Gerado automaticamente a partir de dados operacionais do laboratório técnico.',
+        createdAt: new Date().toISOString(),
+        periodStart: preview.dateStart,
+        periodEnd: preview.dateEnd,
+        metrics,
+        charts,
+        insights,
+      };
+      if (monthKey) {
+        const filtered = buildSingleMonthReport(baseReport, records, monthKey);
+        const fileName = exportReportToExcel(filtered.report, filtered.records);
+        showToast('success', `Planilha baixada: ${fileName}`);
+        return;
+      }
+      const fileName = exportReportToExcel(baseReport, records);
+      showToast('success', `Planilha baixada: ${fileName}`);
+    } catch (err: any) {
+      console.error('Erro ao exportar planilha a partir do CSV:', err);
+      showToast('error', err?.message || 'Falha ao gerar a planilha Excel.');
+    }
+  };
+
   const handleSelectReportFromHistory = (report: GeneratedReport, autoPrint: boolean = false) => {
     setActiveReport(report);
     setAutoPrintActive(autoPrint);
@@ -234,6 +274,7 @@ export default function App() {
             initialReportBId={compareSelection?.reportBId}
             onClose={() => setActiveTab('main')}
             onSelectSingleReport={(report) => setActiveReport(report)}
+            onNotify={showToast}
           />
         </div>
       ) : (
@@ -243,6 +284,7 @@ export default function App() {
             <UploadView
               onValidate={handleValidate}
               onGenerate={handleGenerate}
+              onExportExcel={handleExportExcelFromCSV}
               darkMode={darkMode}
             />
           </div>
@@ -260,6 +302,7 @@ export default function App() {
                 setCompareSelection({ reportAId, reportBId });
                 setActiveTab('compare');
               }}
+              onNotify={showToast}
               darkMode={darkMode}
             />
           </div>
@@ -357,6 +400,7 @@ export default function App() {
               report={activeReport}
               darkMode={darkMode}
               autoPrint={autoPrintActive}
+              onNotify={showToast}
             />
           </div>
         </div>

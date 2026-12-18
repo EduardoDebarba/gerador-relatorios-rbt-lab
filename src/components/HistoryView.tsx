@@ -1,18 +1,63 @@
 import React, { useState } from 'react';
-import { FileText, Download, Trash2, Calendar, Eye, ArrowLeftRight, CheckSquare, Square } from 'lucide-react';
+import { FileText, Download, Trash2, Calendar, Eye, ArrowLeftRight, CheckSquare, Square, FileSpreadsheet, Loader2 } from 'lucide-react';
 import { GeneratedReport } from '../types';
+import { getReportRecordsFirestore } from '../lib/firebase.js';
+import { exportReportToExcel, exportConsolidatedReportsToExcel } from '../lib/excelExport.js';
 
 interface HistoryViewProps {
   reports: GeneratedReport[];
   onSelect: (report: GeneratedReport, autoPrint?: boolean) => void;
   onDelete: (id: string) => Promise<void>;
   onCompare?: (reportAId?: string, reportBId?: string) => void;
+  onNotify?: (type: 'success' | 'error', message: string) => void;
   darkMode: boolean;
 }
 
-export default function HistoryView({ reports, onSelect, onDelete, onCompare, darkMode }: HistoryViewProps) {
+export default function HistoryView({ reports, onSelect, onDelete, onCompare, onNotify, darkMode }: HistoryViewProps) {
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [exportingId, setExportingId] = useState<string | null>(null);
+  const [exportingAll, setExportingAll] = useState<boolean>(false);
+
+  const handleExportSingle = async (report: GeneratedReport) => {
+    if (exportingId) return;
+    setExportingId(report.id);
+    try {
+      let records = null;
+      try {
+        records = await getReportRecordsFirestore(report.id);
+      } catch (recErr) {
+        console.warn('Não foi possível carregar registros brutos; exportando indicadores:', recErr);
+      }
+      const fileName = exportReportToExcel(report, records);
+      onNotify?.('success', `Planilha baixada: ${fileName}`);
+    } catch (err) {
+      console.error('Erro ao exportar planilha do relatório:', err);
+      onNotify?.('error', 'Falha ao gerar a planilha Excel.');
+    } finally {
+      setExportingId(null);
+    }
+  };
+
+  const handleExportChecked = async () => {
+    if (selectedIds.length === 0) return;
+    if (selectedIds.length === 1) {
+      const target = reports.find((r) => r.id === selectedIds[0]);
+      if (target) await handleExportSingle(target);
+      return;
+    }
+    setExportingAll(true);
+    try {
+      const subset = reports.filter((r) => selectedIds.includes(r.id));
+      const fileName = exportConsolidatedReportsToExcel(subset);
+      onNotify?.('success', `Planilha baixada (${subset.length} relatórios): ${fileName}`);
+    } catch (err) {
+      console.error('Erro ao exportar relatórios selecionados:', err);
+      onNotify?.('error', 'Falha ao gerar a planilha Excel.');
+    } finally {
+      setExportingAll(false);
+    }
+  };
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => {
@@ -44,7 +89,7 @@ export default function HistoryView({ reports, onSelect, onDelete, onCompare, da
     <div className="w-full font-sans">
       {/* Title & Actions Bar */}
       <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className={`font-display font-bold text-3xl tracking-tight mb-2 ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
             Histórico de Relatórios
           </h1>
@@ -53,15 +98,47 @@ export default function HistoryView({ reports, onSelect, onDelete, onCompare, da
           </p>
         </div>
 
-        {reports.length >= 2 && onCompare && (
-          <button
-            onClick={() => onCompare(reports[0]?.id, reports[1]?.id)}
-            className="px-4 py-2.5 bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white font-bold rounded-xl text-xs transition-all shadow-md hover:shadow-orange-500/20 flex items-center gap-2 cursor-pointer self-start sm:self-auto"
-          >
-            <ArrowLeftRight className="h-4 w-4" />
-            <span>Comparar 2 Relatórios</span>
-          </button>
-        )}
+        <div className="flex flex-row flex-nowrap items-center gap-2.5 shrink-0 self-start sm:self-auto">
+          {reports.length > 0 && (
+            <button
+              onClick={handleExportChecked}
+              disabled={selectedIds.length === 0 || exportingAll || exportingId !== null}
+              className={`px-4 py-2.5 font-bold rounded-xl text-xs transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                selectedIds.length === 0
+                  ? darkMode
+                    ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed opacity-70'
+                    : 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed opacity-80'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-md hover:shadow-emerald-500/20 cursor-pointer'
+              }`}
+              title={
+                selectedIds.length === 0
+                  ? 'Selecione o checkbox de um mês na tabela para liberar a exportação'
+                  : selectedIds.length === 1
+                    ? 'Exportar planilha Excel (.xlsx) do mês selecionado'
+                    : 'Exportar planilha Excel (.xlsx) dos meses selecionados'
+              }
+            >
+              {exportingAll || exportingId !== null ? (
+                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+              ) : (
+                <FileSpreadsheet className="h-4 w-4 shrink-0" />
+              )}
+              <span>
+                {selectedIds.length === 2 ? 'Exportar Selecionados (.xlsx)' : 'Exportar Planilha (.xlsx)'}
+              </span>
+            </button>
+          )}
+
+          {reports.length >= 2 && onCompare && (
+            <button
+              onClick={() => onCompare(reports[0]?.id, reports[1]?.id)}
+              className="px-4 py-2.5 bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white font-bold rounded-xl text-xs transition-all shadow-md hover:shadow-orange-500/20 flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeftRight className="h-4 w-4 shrink-0" />
+              <span>Comparar 2 Relatórios</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Comparison Selection floating banner */}
@@ -116,9 +193,7 @@ export default function HistoryView({ reports, onSelect, onDelete, onCompare, da
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className={darkMode ? 'bg-slate-800/80 text-slate-300 border-b border-slate-800' : 'bg-slate-100 text-slate-600 border-b border-slate-200'}>
-                  {onCompare && reports.length >= 2 && (
-                    <th className="p-4 w-10 text-center font-semibold">Comparar</th>
-                  )}
+                  <th className="p-4 w-10 text-center font-semibold">Selecionar</th>
                   <th className="p-4 font-semibold">Nome do Relatório</th>
                   <th className="p-4 font-semibold">Período Analisado</th>
                   <th className="p-4 font-semibold">Gerado Em</th>
@@ -138,21 +213,19 @@ export default function HistoryView({ reports, onSelect, onDelete, onCompare, da
                           : darkMode ? 'hover:bg-slate-900/20' : 'hover:bg-slate-50'
                       }`}
                     >
-                      {onCompare && reports.length >= 2 && (
-                        <td className="p-4 text-center">
-                          <button
-                            onClick={() => toggleSelect(report.id)}
-                            className="text-slate-400 hover:text-blue-500 cursor-pointer p-0.5"
-                            title={isChecked ? 'Desmarcar' : 'Selecionar para Comparação'}
-                          >
-                            {isChecked ? (
-                              <CheckSquare className="h-4 w-4 text-blue-500" />
-                            ) : (
-                              <Square className="h-4 w-4" />
-                            )}
-                          </button>
-                        </td>
-                      )}
+                      <td className="p-4 text-center">
+                        <button
+                          onClick={() => toggleSelect(report.id)}
+                          className="text-slate-400 hover:text-blue-500 cursor-pointer p-0.5"
+                          title={isChecked ? 'Desmarcar' : 'Selecionar mês'}
+                        >
+                          {isChecked ? (
+                            <CheckSquare className="h-4 w-4 text-blue-500" />
+                          ) : (
+                            <Square className="h-4 w-4" />
+                          )}
+                        </button>
+                      </td>
                       <td className="p-4">
                         <div className="flex flex-col gap-0.5">
                           <span className="font-semibold text-sm">{report.name}</span>
@@ -200,6 +273,22 @@ export default function HistoryView({ reports, onSelect, onDelete, onCompare, da
                             title="Visualizar PDF"
                           >
                             <Eye className="h-4 w-4" />
+                          </button>
+
+                          {/* Baixar Planilha Excel (.xlsx) */}
+                          <button
+                            onClick={() => handleExportSingle(report)}
+                            disabled={exportingId === report.id}
+                            className={`p-2 rounded-lg transition-colors inline-flex items-center justify-center cursor-pointer disabled:opacity-50 ${
+                              darkMode ? 'hover:bg-slate-800 text-emerald-400' : 'hover:bg-emerald-50 text-emerald-600'
+                            }`}
+                            title="Baixar Planilha Excel (.xlsx)"
+                          >
+                            {exportingId === report.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <FileSpreadsheet className="h-4 w-4" />
+                            )}
                           </button>
 
                           {/* Baixar PDF */}

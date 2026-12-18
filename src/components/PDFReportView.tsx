@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { Download, FileSpreadsheet, Printer, ChevronLeft, ChevronRight, LayoutGrid, FileText } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Download, FileSpreadsheet, Printer, ChevronLeft, ChevronRight, LayoutGrid, FileText, Loader2 } from 'lucide-react';
 import { GeneratedReport } from '../types';
 import { getReportRecordsFirestore } from '../lib/firebase.js';
+import { exportReportToExcel, getAvailableMonthsFromReport, buildSingleMonthReport } from '../lib/excelExport.js';
 import {
   ResponsiveContainer,
   BarChart,
@@ -29,6 +30,7 @@ interface PDFReportViewProps {
   hideHeaderControls?: boolean;
   viewModeOverride?: 'paged' | 'full';
   fitScale?: number;
+  onNotify?: (type: 'success' | 'error', message: string) => void;
 }
 
 export default function PDFReportView({ 
@@ -39,6 +41,7 @@ export default function PDFReportView({
   hideHeaderControls = false,
   viewModeOverride,
   fitScale,
+  onNotify,
 }: PDFReportViewProps) {
   const [activePageView, setActivePageView] = useState<'paged' | 'full'>(autoPrint ? 'full' : 'paged');
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -59,6 +62,12 @@ export default function PDFReportView({
 
   const [downloadingWord, setDownloadingWord] = useState(false);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const availableMonths = useMemo(() => getAvailableMonthsFromReport(report), [report]);
+  const [selectedExportMonth, setSelectedExportMonth] = useState<string>('__all__');
+
+  useEffect(() => {
+    setSelectedExportMonth('__all__');
+  }, [report.id]);
 
   const handleDownloadWord = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -96,35 +105,29 @@ export default function PDFReportView({
     if (downloadingExcel) return;
     setDownloadingExcel(true);
     try {
-      const records = await getReportRecordsFirestore(report.id);
-      if (!records || records.length === 0) {
-        // Fallback to direct GET in case no local records found
-        window.open(`/api/reports/${report.id}/download/excel`, '_blank');
+      let records = null;
+      try {
+        records = await getReportRecordsFirestore(report.id);
+      } catch (recErr) {
+        console.warn('Não foi possível carregar registros brutos; exportando indicadores consolidados:', recErr);
+      }
+
+      if (selectedExportMonth !== '__all__') {
+        if (!records || records.length === 0) {
+          onNotify?.('error', 'Registros detalhados indisponíveis para filtrar apenas um mês.');
+          return;
+        }
+        const filtered = buildSingleMonthReport(report, records, selectedExportMonth);
+        const fileName = exportReportToExcel(filtered.report, filtered.records);
+        onNotify?.('success', `Planilha baixada: ${fileName}`);
         return;
       }
 
-      const response = await fetch('/api/reports/download/excel', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ records, id: report.id }),
-      });
-
-      if (response.ok) {
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Dados_RBT_${report.id}.csv`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-      } else {
-        window.open(`/api/reports/${report.id}/download/excel`, '_blank');
-      }
-    } catch (err) {
-      console.error('Erro no download do Excel:', err);
-      window.open(`/api/reports/${report.id}/download/excel`, '_blank');
+      const fileName = exportReportToExcel(report, records);
+      onNotify?.('success', `Planilha baixada: ${fileName}`);
+    } catch (err: any) {
+      console.error('Erro ao exportar planilha Excel:', err);
+      onNotify?.('error', err?.message || 'Falha ao gerar a planilha Excel.');
     } finally {
       setDownloadingExcel(false);
     }
@@ -1226,9 +1229,47 @@ export default function PDFReportView({
               </button>
             </div>
 
+            <div className="flex items-center gap-1.5">
+              {availableMonths.length > 1 && (
+                <select
+                  value={selectedExportMonth}
+                  onChange={(e) => setSelectedExportMonth(e.target.value)}
+                  aria-label="Filtrar mês da planilha"
+                  className="py-2 px-2.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] text-slate-800 dark:text-slate-100 outline-none cursor-pointer"
+                >
+                  <option value="__all__">Todos os meses</option>
+                  {availableMonths.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      Somente {m.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                onClick={handleDownloadExcel}
+                disabled={downloadingExcel}
+                className="flex items-center gap-1.5 py-2 px-3 text-xs bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 font-semibold rounded-lg shadow transition-colors cursor-pointer"
+                title="Baixar planilha Excel (.xlsx) com todos os indicadores e dados brutos"
+              >
+                {downloadingExcel ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {downloadingExcel
+                    ? 'Exportando...'
+                    : selectedExportMonth !== '__all__'
+                      ? 'Exportar Mês (.xlsx)'
+                      : 'Baixar Planilha (.xlsx)'}
+                </span>
+              </button>
+            </div>
+
             <button
               onClick={handlePrint}
-              className="flex items-center gap-1.5 py-2 px-3 text-xs bg-[#0F2D59] text-white hover:bg-slate-800 font-semibold rounded-lg shadow transition-colors"
+              className="flex items-center gap-1.5 py-2 px-3 text-xs bg-[#0F2D59] text-white hover:bg-slate-800 font-semibold rounded-lg shadow transition-colors cursor-pointer"
             >
               <Printer className="h-3.5 w-3.5" />
               Imprimir / PDF
